@@ -2,7 +2,7 @@
 
 **A free browser chess variant. Every game is a new roll. No two boards alike.**
 
-**Version 1.2.1** — v1.2 rules (Rayleigh king counts, opening filter, custom piece distributions, Xabinski reveal), plus a language switcher: English, Português, Español, 简体中文， 日本語， Français, 한국어.
+**Version 1.2.2** — v1.2 rules (Rayleigh king counts, opening filter, custom piece distributions, Xabinski reveal), plus a language switcher: English, Português, Español, 简体中文， 日本語， Français, 한국어. Castling works, but only the classic way: a king on its home square (E1/E8) and a rook on A1/H1 (A8/H8) with every square between them empty.
 
 Play it right now — no sign-up, no download, no cost. PC, mobile, and (probably not) your calculator.
 
@@ -20,7 +20,8 @@ Piece count is random. Piece types are random. Squares are random. No limits. A 
 - **Win by killing kings.** If a side has several kings, **all** of them must be captured. Capturing one just thins the herd.
 - **King counts follow a discretized Rayleigh distribution** with continuous mean 1. Before opening filters, each side with pieces has a 5% chance of zero kings. One king is the most common result, and higher counts are progressively rarer. An empty side always has zero kings.
 - **Opening filter.** A roll is discarded if any king starts in check or both sides have kings and White has no move. If any first White move can put a king in check, the roll has a 10% chance of being accepted. Replacement boards must give both sides a king. After 1,000 rejected rolls, the game asks the player to try again.
-- **Otherwise, normal chess.** Pawns, knights, bishops, rooks, queens and kings move the usual way. Pawns promote on the last rank (you pick the piece). En passant works. There is **no castling** — with random pieces it would be chaos.
+- **Otherwise, normal chess.** Pawns, knights, bishops, rooks, queens and kings move the usual way. Pawns promote on the last rank (you pick the piece). En passant works.
+- **Castling** works, but only the classic way: a king on its home square (E1 for White, E8 for Black) and a rook of the same colour on A1 or H1 (A8 or H8 for Black), with every square between them empty. Then the king moves two squares toward the rook and the rook jumps over to the other side, exactly like normal chess. No "king and rook must not have moved" rule and no check restriction — the setup itself is the only condition.
 - **Kings are captured like any other piece.** If your king is attacked and you don't save it, it dies — you lose only when your last king falls. There is no checkmate.
 - **Only the last king matters:** the game ends only when a side loses its last king. If a side has no moves at all, that's stalemate — a draw. Threefold repetition and the 50-move rule are draws too.
 - **White moves first.** The room creator plays White; colours swap on rematch.

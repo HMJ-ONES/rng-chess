@@ -290,6 +290,94 @@ console.log('Full random games terminate sensibly (bot vs bot):');
   check('bot games end in wins or draws (' + wins + ' wins, ' + draws + ' draws)', wins + draws === 30);
 }
 
+console.log('Castling (v1.2.2):');
+{
+  // The classic setup only: king on E1/E8, rook of the same colour on the
+  // corner (A1/H1 for White, A8/H8 for Black), every square between empty.
+  const castleBoard = (wk, wr, bk, br) => {
+    const board = new Array(64).fill(null);
+    if (wk !== null) board[wk] = { t: 'K', c: 'w' };
+    if (wr !== null) board[wr] = { t: 'R', c: 'w' };
+    if (bk !== null) board[bk] = { t: 'K', c: 'b' };
+    if (br !== null) board[br] = { t: 'R', c: 'b' };
+    return board;
+  };
+  const hasCastle = (st, from, to) =>
+    E.legalMoves(st).some(m => m.from === from && m.to === to && m.castle);
+
+  // White kingside: K e1 + R h1 -> K g1, R f1, recorded as O-O
+  const st = E.newGame('pieces', 1, castleBoard(60, 63, 0, null));
+  check('white kingside castle is offered (K e1, R h1, empty between)', hasCastle(st, 60, 62));
+  const mv = E.doMove(st, { from: 60, to: 62 });
+  check('kingside castle moves king to g1 and rook to f1',
+    !!mv && mv.castle === 'K' && st.board[62] && st.board[62].t === 'K' && st.board[61] && st.board[61].t === 'R' && !st.board[60] && !st.board[63]);
+  check('castling is recorded in history as a castle', st.history[0].castle === 'K');
+  check('game continues after castling', !st.over);
+  check('castling counts toward the fifty-move clock', st.halfmove === 1);
+
+  // White queenside: K e1 + R a1 -> K c1, R d1
+  const stQ = E.newGame('pieces', 1, castleBoard(60, 56, 0, null));
+  check('white queenside castle is offered (K e1, R a1, empty between)', hasCastle(stQ, 60, 58));
+  const mvQ = E.doMove(stQ, { from: 60, to: 58 });
+  check('queenside castle moves king to c1 and rook to d1',
+    !!mvQ && mvQ.castle === 'Q' && stQ.board[58].t === 'K' && stQ.board[59].t === 'R' && !stQ.board[60] && !stQ.board[56]);
+
+  // Black kingside: after a white move, K e8 + R h8 -> K g8, R f8
+  const stB = E.newGame('pieces', 1, castleBoard(56, null, 4, 7));
+  const wmv = E.doMove(stB, { from: 56, to: 48 });
+  check('white can move first on the black-castle board', !!wmv);
+  check('black kingside castle is offered (K e8, R h8, empty between)', hasCastle(stB, 4, 6));
+  const mvB = E.doMove(stB, { from: 4, to: 6 });
+  check('black kingside castle moves king to g8 and rook to f8',
+    !!mvB && mvB.castle === 'K' && stB.board[6].t === 'K' && stB.board[5].t === 'R' && !stB.board[4] && !stB.board[7]);
+
+  // Black queenside: K e8 + R a8 -> K c8, R d8
+  const stBQ = E.newGame('pieces', 1, castleBoard(56, null, 4, 0));
+  E.doMove(stBQ, { from: 56, to: 48 });
+  check('black queenside castle is offered (K e8, R a8, empty between)', hasCastle(stBQ, 4, 2));
+  const mvBQ = E.doMove(stBQ, { from: 4, to: 2 });
+  check('black queenside castle moves king to c8 and rook to d8',
+    !!mvBQ && mvBQ.castle === 'Q' && stBQ.board[2].t === 'K' && stBQ.board[3].t === 'R' && !stBQ.board[4] && !stBQ.board[0]);
+
+  // Blocked: a piece on f1 or g1 kills kingside; on b1 kills queenside
+  const blockedF = E.newGame('pieces', 1, castleBoard(60, 63, 0, null));
+  blockedF.board[61] = { t: 'N', c: 'w' };
+  check('kingside castle NOT offered with a piece on f1', !hasCastle(blockedF, 60, 62));
+  const blockedG = E.newGame('pieces', 1, castleBoard(60, 63, 0, null));
+  blockedG.board[62] = { t: 'N', c: 'w' };
+  check('kingside castle NOT offered with a piece on g1', !hasCastle(blockedG, 60, 62));
+  const blockedB = E.newGame('pieces', 1, castleBoard(60, 56, 0, null));
+  blockedB.board[57] = { t: 'N', c: 'w' };
+  check('queenside castle NOT offered with a piece on b1', !hasCastle(blockedB, 60, 58));
+
+  // Wrong squares: king not on E1, or rook not on the corner
+  const wrongK = E.newGame('pieces', 1, castleBoard(59, 63, 0, null));
+  check('no castle when the king is on d1 instead of e1', !E.legalMoves(wrongK).some(m => m.castle));
+  const wrongR = E.newGame('pieces', 1, castleBoard(60, 62, 0, null));
+  check('no castle when the rook is on g1 instead of h1', !E.legalMoves(wrongR).some(m => m.castle));
+  const wrongColor = E.newGame('pieces', 1, castleBoard(60, null, 0, null));
+  wrongColor.board[63] = { t: 'R', c: 'b' };
+  check('no castle when the rook on h1 belongs to the opponent', !E.legalMoves(wrongColor).some(m => m.castle));
+
+  // No check restriction (v1.2 spirit): the king may castle while in check.
+  // Black rook on e7 attacks down the e-file, so e1 is in check.
+  const inCheck = E.newGame('pieces', 1, castleBoard(60, 63, 0, 12));
+  check('king in check still has the castle move', hasCastle(inCheck, 60, 62));
+
+  // No "unmoved" rule: castle, walk the pieces back, castle again
+  const stR = E.newGame('pieces', 1, castleBoard(60, 63, 0, null));
+  E.doMove(stR, { from: 60, to: 62 }); // O-O: K g1, R f1
+  E.doMove(stR, { from: 0, to: 8 }); // black king a8-a7
+  E.doMove(stR, { from: 62, to: 53 }); // K g1-f2
+  E.doMove(stR, { from: 8, to: 0 }); // black king back
+  E.doMove(stR, { from: 53, to: 60 }); // K f2-e1
+  E.doMove(stR, { from: 0, to: 8 }); // black king a8-a7
+  E.doMove(stR, { from: 61, to: 63 }); // R f1-h1 (g1 empty now)
+  E.doMove(stR, { from: 8, to: 0 }); // black king back
+  check('castling is offered again once the pieces are back on E1/H1 (no unmoved rule)',
+    hasCastle(stR, 60, 62));
+}
+
 console.log('Serialization round-trip:');
 {
   const st = E.newGame('everything', 99);
