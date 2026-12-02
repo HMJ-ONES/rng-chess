@@ -80,23 +80,41 @@ console.log('Mode 2 — RANDOM EVERYTHING:');
   check('some boards have zero kings on both sides', sawZeroKingsBoth);
 }
 
-console.log('Rayleigh king counts (both modes):');
+console.log('King counts (v1.2.5: pure-random Binomial minus 10% per extra king):');
 for (const mode of ['pieces', 'everything']) {
   for (const color of ['w', 'b']) {
     const counts = [0, 0, 0, 0];
-    let withPieces = 0;
+    let withPieces = 0, totalKings = 0;
     allSeeds(3000, seed => {
       const { board } = E.genSetup(mode, seed);
       if (E.countPieces(board, color) === 0) return;
       withPieces++;
-      counts[Math.min(3, E.countKings(board, color))]++;
+      const k = E.countKings(board, color);
+      totalKings += k;
+      counts[Math.min(3, k)]++;
     });
     const zeroRate = counts[0] / withPieces;
+    const meanKings = totalKings / withPieces;
     check(mode + ' ' + color + ': about 5% without kings among sides with pieces',
       zeroRate > 0.035 && zeroRate < 0.065, 'rate ' + zeroRate);
-    check(mode + ' ' + color + ': one king is most common, followed by two and then three or more',
-      counts[1] > counts[2] && counts[2] > counts[3], counts.join(', '));
+    check(mode + ' ' + color + ': two kings more common than one (multi-king is the norm now)',
+      counts[2] > counts[1], counts.join(', '));
+    check(mode + ' ' + color + ': three or more kings most common',
+      counts[3] > counts[2], counts.join(', '));
+    check(mode + ' ' + color + ': mean kings near the random average (~2.5)',
+      meanKings > 2.3 && meanKings < 2.8, 'mean ' + meanKings.toFixed(2));
   }
+}
+
+// The weights themselves: Binomial(n, 1/6) x (1 - 0.10*(k-1)) for k >= 1.
+{
+  const w = E.binomialKingWeights(17);
+  const sum = w.reduce((a, b) => a + b, 0);
+  const p = k => 0.95 * w[k - 1] / sum;
+  check('king weights n=17: P(1) about 0.19', Math.abs(p(1) - 0.19) < 0.02, p(1).toFixed(3));
+  check('king weights n=17: P(2) about 0.27', Math.abs(p(2) - 0.27) < 0.02, p(2).toFixed(3));
+  check('king weights n=17: P(2+) about 0.76 (was ~0.20 under Rayleigh)', Math.abs((1 - 0.05 - p(1)) - 0.76) < 0.02, (1 - 0.05 - p(1)).toFixed(3));
+  check('king weights n=17: penalty kills the tail (P(11) is 0)', w[10] === 0, 'w[10]=' + w[10]);
 }
 
 console.log('Advanced piece distributions:');
@@ -381,7 +399,7 @@ console.log('Castling (v1.2.2):');
     hasCastle(stR, 60, 62));
 }
 
-console.log('Default interesting boards (v1.2.4):');
+console.log('Default interesting boards (v1.2.5):');
 {
   const N = 2000;
   let minTotal = 64, maxTotal = 0, totalSum = 0, splitSum = 0, minSide = 64;
@@ -408,7 +426,7 @@ console.log('Default interesting boards (v1.2.4):');
   check('default everything: each side gets at least 6 pieces', minSide >= 6, 'min side ' + minSide);
   check('default everything: the split stays balanced', splitSum / N < 6, 'mean |w-b| ' + (splitSum / N).toFixed(2));
   check('default everything: every side has one of each non-king piece', missingType === 0, missingType + ' sides missing a type');
-  check('default everything: the king rule is unchanged (about 5% zero per side)', zeroKings / sidesWithPieces > 0.035 && zeroKings / sidesWithPieces < 0.065, 'rate ' + (zeroKings / sidesWithPieces).toFixed(3));
+  check('default everything: the zero-king rate is unchanged (about 5% per side)', zeroKings / sidesWithPieces > 0.035 && zeroKings / sidesWithPieces < 0.065, 'rate ' + (zeroKings / sidesWithPieces).toFixed(3));
   check('default everything: generation is fast (2000 boards)', dt < 3000, dt + 'ms');
 
   // Each square before 32 is decided by a notation picked at random
