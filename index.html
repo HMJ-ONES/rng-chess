@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- RNG Chess v1.2.2 — v1.2 rules: game ends only when a side loses its last king; stalemate, threefold repetition and the 50-move rule are draws; castling only in the classic setup (king E1/E8 + rook A1/H1/A8/H8, squares between empty); i18n: 7 languages; advanced distributions + Xabinski reveal -->
+<!-- RNG Chess v1.2.3 — v1.2 rules: game ends only when a side loses its last king; stalemate, threefold repetition and the 50-move rule are draws; castling only in the classic setup (king E1/E8 + rook A1/H1/A8/H8, squares between empty); i18n: 7 languages; advanced distributions + Xabinski reveal -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -150,7 +150,7 @@ footer{color:var(--mut);font-size:12.5px;text-align:center;margin-top:26px;line-
     <h2 data-i18n="rulesTitle">How RNG Chess works</h2>
     <ul>
       <li data-i18n-html="rule1"><b>Win by killing kings.</b> If a side has several kings, <b>all</b> of them must be captured. Capturing one just thins the herd.</li>
-      <li data-i18n-html="rule2"><b>No king at the start = instant loss.</b> With default settings, each side with pieces has a 5% chance of rolling zero kings. One king is the most common result.</li>
+      <li data-i18n-html="rule2"><b>No king at the start = instant loss.</b> With default settings, each side with pieces has a 5% chance of rolling zero kings. One king is the most common result. Boards come out full: around 32–42 pieces, both sides get a fair share, and each side has at least one of every piece except the king.</li>
       <li data-i18n-html="rule3"><b>Opening rolls protect kings.</b> A board is re-rolled if any king starts in check or if both sides have kings and White has no move. If a first move can put a king in check, the board is re-rolled 90% of the time.</li>
       <li data-i18n-html="rule4"><b>Normal chess moves otherwise.</b> Pawns, knights, bishops, rooks, queens and kings all move the usual way. Pawns promote on the last rank (you pick). En passant works. <b>Castling</b> works only the classic way: a king on its home square (E1/E8) and a rook on A1 or H1 (A8/H8), with every square between them empty.</li>
       <li data-i18n-html="rule5"><b>Kings are captured like any other piece.</b> If your king is attacked and you don't save it, it dies — you lose only when your last king falls. There is no checkmate.</li>
@@ -217,7 +217,7 @@ footer{color:var(--mut);font-size:12.5px;text-align:center;margin-top:26px;line-
   </div>
 </div>
 
-<footer><span data-i18n="footer1">RNG Chess v1.2.2 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.</span><br>
+<footer><span data-i18n="footer1">RNG Chess v1.2.3 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.</span><br>
 <span data-i18n="footer2">Room codes &amp; matchmaking run peer-to-peer in your browser (WebRTC) — no game server, no cost, nothing to sign up for.</span></footer>
 </div>
 
@@ -518,6 +518,145 @@ function genSetup(mode, seed, config){
   return generateSetup(mode,seed,config&&buildComposition(config,mode==='pieces'?16:64));
 }
 
+// ---- default "interesting board" preferences (v1.2.3) ----
+// These apply ONLY when no advanced-settings config is present (model==null).
+// With a config, generation is exactly as before: the custom distributions
+// rule, and none of this runs.
+const DEFAULT_OCCUPY_BEFORE_32 = 0.8;  // (kept for reference; see the notation rotation below)
+const DEFAULT_OCCUPY_AFTER_32 = 0.15;  // P(a square gets a piece) once 32 are down (empties get likelier)
+const DEFAULT_MIN_PER_SIDE = 6;        // each side is dealt at least this many pieces
+// The four notations from the advanced-settings distributions, in turn.
+// Each square (before 32 pieces are down) is decided by the next one:
+// a count is drawn from that notation with the standard values (mean 1,
+// spread 1) and the square gets a piece when the count is at least 1.
+// Exact place chances: gaussian 0.743, poisson 0.632, rayleigh 0.822,
+// uniform 0.750 — mean 0.737, so 32 pieces take ~43 squares to place.
+const DEFAULT_NOTATIONS = ['gaussian', 'poisson', 'rayleigh', 'uniform'];
+const DEFAULT_NOTATION_MEAN = 1, DEFAULT_NOTATION_SPREAD = 1, DEFAULT_NOTATION_MAX = 8;
+// The four weight tables are constant (same mean/spread/max every time),
+// so they are built once and reused — a fresh countWeights per square
+// would make every new game several times slower for no reason.
+const DEFAULT_NOTATION_WEIGHTS = {};
+function notationWeights(distribution){
+  if(!DEFAULT_NOTATION_WEIGHTS[distribution]){
+    DEFAULT_NOTATION_WEIGHTS[distribution] = countWeights(distribution, DEFAULT_NOTATION_MEAN, DEFAULT_NOTATION_SPREAD, DEFAULT_NOTATION_MAX);
+  }
+  return DEFAULT_NOTATION_WEIGHTS[distribution];
+}
+function drawNotationCount(distribution, rng){
+  const weights = notationWeights(distribution);
+  let total = 0; for(const w of weights) total += w;
+  let draw = rng() * total;
+  for(let k = 0; k < weights.length; k++){ draw -= weights[k]; if(draw < 0) return k; }
+  return weights.length - 1;
+}
+function defaultEverythingSquares(rng){
+  // Walk the 64 squares in random order. Until 32 pieces are down, each
+  // square is decided by the next notation in turn (gaussian, poisson,
+  // rayleigh, uniform, then back to gaussian) — a piece lands when the
+  // drawn count is at least 1. Once 32 are down, the chance of no piece
+  // jumps to 85% (only 0.15 to place), so boards land at 32-42 pieces.
+  const order = shuffle(Array.from({length:64},(_,i)=>i), rng);
+  const placed = [];
+  let notation = 0;
+  for(const square of order){
+    let placeIt;
+    if(placed.length < 32){
+      const dist = DEFAULT_NOTATIONS[notation % DEFAULT_NOTATIONS.length];
+      notation++;
+      placeIt = drawNotationCount(dist, rng) >= 1;
+    } else {
+      placeIt = rng() < DEFAULT_OCCUPY_AFTER_32;
+    }
+    if(placeIt) placed.push(square);
+  }
+  return placed;
+}
+function defaultSplit(placed, rng){
+  // Deal at least DEFAULT_MIN_PER_SIDE to each side (alternating, in the
+  // random square order), then split the rest 50/50 — no more 30-to-2 boards.
+  const white = [], black = [];
+  for(let i = 0; i < placed.length; i++){
+    if(white.length < DEFAULT_MIN_PER_SIDE && black.length < DEFAULT_MIN_PER_SIDE){
+      (i % 2 === 0 ? white : black).push(placed[i]);
+    } else if(white.length < DEFAULT_MIN_PER_SIDE) white.push(placed[i]);
+    else if(black.length < DEFAULT_MIN_PER_SIDE) black.push(placed[i]);
+    else (rng() < 0.5 ? white : black).push(placed[i]);
+  }
+  return {white, black};
+}
+function ensureAllNonKingTypes(board, color, rng){
+  // Default only: every side with enough pieces gets at least one queen,
+  // rook, bishop, knight and pawn. Kings are untouched — they keep the
+  // Rayleigh draw (5% zero, usually one). A missing type is fixed by
+  // converting a duplicate non-king piece; a pawn is never created on the
+  // last rank (it would be stuck there).
+  const squares = [];
+  for(let i = 0; i < 64; i++) if(board[i] && board[i].c === color) squares.push(i);
+  const counts = pieceCounts(board, color);
+  for(const type of NON_KING_TYPES){
+    if(counts[type] > 0) continue;
+    const dups = squares.filter(sq => {
+      const p = board[sq];
+      if(!p || p.t === 'K' || counts[p.t] < 2) return false;
+      if(type === 'P'){ const r = (sq / 8) | 0; if((color === 'w' && r === 0) || (color === 'b' && r === 7)) return false; }
+      return true;
+    });
+    if(!dups.length) continue;
+    const sq = dups[Math.floor(rng() * dups.length)];
+    counts[board[sq].t]--;
+    board[sq] = { t: type, c: color };
+    counts[type]++;
+  }
+}
+
+function ensureKingsSafe(board, rng){
+  // Default RANDOM EVERYTHING only: a full board leaves a king in check
+  // ~97% of the time, so the opening filter would re-roll hundreds of
+  // boards (and give up ~14% of the time). Instead, nudge each attacked
+  // king one square to a safe empty square. Returns false if some king
+  // has no safe square — then the filter re-rolls as usual.
+  for(let round = 0; round < 20; round++){
+    let target = null;
+    for(const color of ['w', 'b']){
+      for(const sq of kingsOf(board, color)){
+        if(isAttacked(board, (sq/8)|0, sq%8, opp(color))){ target = {sq, color}; break; }
+      }
+      if(target) break;
+    }
+    if(!target) return true;
+    const sq = target.sq, color = target.color;
+    const r = (sq/8)|0, c = sq%8;
+    // Two ways out, both keep every piece count and type:
+    // (a) step to an empty neighbouring square that is safe;
+    // (b) swap places with an own non-pawn piece standing on a square
+    // that is safe for the king (the piece takes the king's old square).
+    const moves = [];
+    for(let dr = -1; dr <= 1; dr++) for(let dc = -1; dc <= 1; dc++){
+      if(!dr && !dc) continue;
+      const rr = r+dr, cc = c+dc;
+      if(rr < 0 || rr > 7 || cc < 0 || cc > 7) continue;
+      const to = rr*8+cc;
+      if(board[to]) continue; // only empty squares: keep the piece counts
+      // Simulate the king step, then check the destination is unattacked
+      // (the step itself can uncover a line onto the destination).
+      const nb = board.slice(); nb[to] = nb[sq]; nb[sq] = null;
+      if(!isAttacked(nb, rr, cc, opp(color))) moves.push({to, swap: -1});
+    }
+    for(let i = 0; i < 64; i++){
+      const p = board[i];
+      if(!p || p.c !== color || p.t === 'K' || p.t === 'P') continue;
+      const nb = board.slice(); nb[i] = nb[sq]; nb[sq] = p;
+      if(!isAttacked(nb, (i/8)|0, i%8, opp(color))) moves.push({to: i, swap: i});
+    }
+    if(!moves.length) return false;
+    const m = moves[Math.floor(rng()*moves.length)];
+    if(m.swap >= 0){ const p = board[m.swap]; board[m.swap] = board[sq]; board[sq] = p; }
+    else { board[m.to] = board[sq]; board[sq] = null; }
+  }
+  return false;
+}
+
 function generateSetup(mode,seed,model){
   const rng = mulberry32(seed>>>0);
   const board = new Array(64).fill(null);
@@ -533,16 +672,26 @@ function generateSetup(mode,seed,model){
     for(let i=0;i<16;i++) blackSlots.push(i);
     place('w',whiteSlots);
     place('b',blackSlots);
+    if(!model){ ensureAllNonKingTypes(board,'w',rng); ensureAllNonKingTypes(board,'b',rng); }
   } else {
-    // RANDOM EVERYTHING: random total (0-64), random split, random squares, random types.
-    const total = Math.floor(rng()*65);
-    const wCount = Math.floor(rng()*(total+1));
-    const squares = shuffle(Array.from({length:64},(_,i)=>i), rng);
-    place('w',squares.slice(0,wCount));
-    place('b',squares.slice(wCount,total));
+    if(!model){
+      // Default RANDOM EVERYTHING: full, varied, balanced boards (see above).
+      const placed = defaultEverythingSquares(rng);
+      const split = defaultSplit(placed, rng);
+      place('w',split.white);
+      place('b',split.black);
+    } else {
+      // Advanced settings: exactly as before — random total, random split.
+      const total = Math.floor(rng()*65);
+      const wCount = Math.floor(rng()*(total+1));
+      const squares = shuffle(Array.from({length:64},(_,i)=>i), rng);
+      place('w',squares.slice(0,wCount));
+      place('b',squares.slice(wCount,total));
+    }
     // A pawn spawned on the last rank auto-promotes to queen (no illegal position).
     for(let i=0;i<64;i++){ const p=board[i]; if(!p||p.t!=='P') continue; const r=(i/8)|0;
       if((p.c==='w'&&r===0)||(p.c==='b'&&r===7)) p.t='Q'; }
+    if(!model){ ensureAllNonKingTypes(board,'w',rng); ensureAllNonKingTypes(board,'b',rng); ensureKingsSafe(board,rng); }
   }
   return {board, mode, seed};
 }
@@ -601,7 +750,7 @@ function pseudoMoves(board,color,ep){
           rr+=dr; cc+=dc; } }
     }
   }
-  // Castling (v1.2.2) — only the classic setup: the king on its home square
+  // Castling (v1.2.3) — only the classic setup: the king on its home square
   // (E1 for White, E8 for Black) and a rook of the same colour on the corner
   // (A1/H1 for White, A8/H8 for Black), with every square between them empty.
   // No "has not moved" tracking and no check restriction: in RNG Chess the
@@ -725,7 +874,7 @@ function botMove(st,difficulty){
 }
 function serializeState(st){ return {mode:st.mode,seed:st.seed,board:st.board,turn:st.turn,ep:st.ep,halfmove:st.halfmove,fullmove:st.fullmove,history:st.history,posCounts:st.posCounts,over:st.over,winner:st.winner,reason:st.reason,reasonKey:st.reasonKey||'',...(st.config?{config:st.config}:{})}; }
 function deserializeState(s){ const st=Object.assign({},s); st.board=s.board.map(p=>p?{t:p.t,c:p.c}:null); return st; }
-if(typeof module!=='undefined'&&module.exports){ module.exports={TYPES,VAL,genSetup,countKings,countPieces,kingsOf,pieceCounts,isAttacked,pseudoMoves,applyMoveToBoard,legalMoves,posKey,evaluate,newGame,acceptsOpening,doMove,botMove,serializeState,deserializeState,mulberry32,sqName,opp,finalPieceWeights,referencePieceWeights,calibrateReferenceShare}; }
+if(typeof module!=='undefined'&&module.exports){ module.exports={TYPES,VAL,genSetup,countKings,countPieces,kingsOf,pieceCounts,isAttacked,pseudoMoves,applyMoveToBoard,legalMoves,posKey,evaluate,newGame,acceptsOpening,doMove,botMove,serializeState,deserializeState,mulberry32,sqName,opp,finalPieceWeights,referencePieceWeights,calibrateReferenceShare,countWeights,drawNotationCount}; }
 </script>
 <script>
 "use strict";
@@ -745,7 +894,7 @@ let lastAckedN=-1, resendTimer=null, heartbeatTimer=null, helloTimer=null, state
 function boardHashOf(st){ let h=5381; const s=posKey(st.board,st.turn,st.ep)+'|'+st.history.length; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))>>>0; return h; }
 const $=id=>document.getElementById(id);
 const myName=()=>($('nameInput').value||'').trim()||'Player';
-/* ---- i18n (v1.2.2): 7 languages. English is the default and the fallback
+/* ---- i18n (v1.2.3): 7 languages. English is the default and the fallback
    for any missing key. Player names, room codes and "RNG Chess" are never
    translated. "Xabinski" is never translated. Choice persists in
    localStorage under 'lang'. ---- */
@@ -774,14 +923,14 @@ const I18N = {
   "btnJoin": "Join room →",
   "rulesTitle": "How RNG Chess works",
   "rule1": "<b>Win by killing kings.</b> If a side has several kings, <b>all</b> of them must be captured. Capturing one just thins the herd.",
-  "rule2": "<b>No king at the start = instant loss.</b> With default settings, each side with pieces has a 5% chance of rolling zero kings. One king is the most common result.",
+  "rule2": "<b>No king at the start = instant loss.</b> With default settings, each side with pieces has a 5% chance of rolling zero kings. One king is the most common result. Boards come out full: around 32–42 pieces, both sides get a fair share, and each side has at least one of every piece except the king.",
   "rule3": "<b>Opening rolls protect kings.</b> A board is re-rolled if any king starts in check or if both sides have kings and White has no move. If a first move can put a king in check, the board is re-rolled 90% of the time.",
   "rule4": "<b>Normal chess moves otherwise.</b> Pawns, knights, bishops, rooks, queens and kings all move the usual way. Pawns promote on the last rank (you pick). En passant works. <b>Castling</b> works only the classic way: a king on its home square (E1/E8) and a rook on A1 or H1 (A8/H8), with every square between them empty.",
   "rule5": "<b>Kings are captured like any other piece.</b> If your king is attacked and you don't save it, it dies — you lose only when your last king falls. There is no checkmate.",
   "rule6": "<b>Only the last king matters:</b> the game ends only when a side loses its last king. If a side has no moves at all, that's stalemate — a draw. Repetition and the 50-move rule are draws too.",
   "rule7": "<b>White moves first.</b> The room creator plays White (colours swap on rematch).",
   "rule8": "<b>Moves always arrive.</b> Every move sends the full board, the other side confirms it, and both sides compare notes every few seconds — if a move ever gets lost, the boards repair themselves.",
-  "footer1": "RNG Chess v1.2.2 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.",
+  "footer1": "RNG Chess v1.2.3 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.",
   "footer2": "Room codes & matchmaking run peer-to-peer in your browser (WebRTC) — no game server, no cost, nothing to sign up for.",
   "flipBoard": "⇅ Flip board",
   "soundOn": "🔊 Sound on",
@@ -916,14 +1065,14 @@ const I18N = {
   "btnJoin": "Entrar na sala →",
   "rulesTitle": "Como funciona o RNG Chess",
   "rule1": "<b>Vence quem matar os reis.</b> Se um lado tiver vários reis, <b>todos</b> precisam ser capturados. Capturar um só diminui o grupo.",
-  "rule2": "<b>Sem rei no início = derrota imediata.</b> Com as configurações padrão, cada lado com peças tem 5% de chance de rolar zero reis. Um rei é o resultado mais comum.",
+  "rule2": "<b>Sem rei no início = derrota imediata.</b> Com as configurações padrão, cada lado com peças tem 5% de chance de rolar zero reis. Um rei é o resultado mais comum. Os tabuleiros saem cheios: cerca de 32–42 peças, os dois lados recebem uma parte justa, e cada lado tem pelo menos uma de cada peça, exceto o rei.",
   "rule3": "<b>As roladas de abertura protegem os reis.</b> O tabuleiro é rolado de novo se algum rei começar em xeque ou se os dois lados tiverem reis e as Brancas não tiverem lance. Se um primeiro lance puder colocar um rei em xeque, o tabuleiro é rolado de novo em 90% das vezes.",
   "rule4": "<b>De resto, os lances são os normais do xadrez.</b> Peões, cavalos, bispos, torres, damas e reis se movem do jeito usual. Peões promovem na última fileira (você escolhe). En passant funciona. <b>Roque</b> só do jeito clássico: um rei na sua casa inicial (E1/E8) e uma torre em A1 ou H1 (A8/H8), com todas as casas entre elas vazias.",
   "rule5": "<b>Reis são capturados como qualquer outra peça.</b> Se o seu rei for atacado e você não o salvar, ele morre — você só perde quando cair o seu último rei. Não há xeque-mate.",
   "rule6": "<b>Só o último rei importa:</b> a partida só termina quando um lado perde o seu último rei. Se um lado não tiver nenhum lance, é afogamento — empate. Repetição e a regra dos 50 lances também são empates.",
   "rule7": "<b>As Brancas jogam primeiro.</b> Quem cria a sala joga de Brancas (as cores trocam na revanche).",
   "rule8": "<b>Os lances sempre chegam.</b> Cada lance envia o tabuleiro inteiro, o outro lado confirma, e os dois lados comparam os tabuleiros a cada poucos segundos — se um lance se perder, os tabuleiros se corrigem sozinhos.",
-  "footer1": "RNG Chess v1.2.2 — grátis, sem contas, sem anúncios. Hospedado no Cloudflare Pages. Código no GitHub.",
+  "footer1": "RNG Chess v1.2.3 — grátis, sem contas, sem anúncios. Hospedado no Cloudflare Pages. Código no GitHub.",
   "footer2": "Os códigos de sala e o pareamento funcionam ponto a ponto no seu navegador (WebRTC) — sem servidor de jogo, sem custo, sem cadastro.",
   "flipBoard": "⇅ Virar tabuleiro",
   "soundOn": "🔊 Som ligado",
@@ -1058,14 +1207,14 @@ const I18N = {
   "btnJoin": "Unirse a la sala →",
   "rulesTitle": "Cómo funciona RNG Chess",
   "rule1": "<b>Se gana matando reyes.</b> Si un lado tiene varios reyes, hay que capturar <b>todos</b>. Capturar uno solo reduce el grupo.",
-  "rule2": "<b>Sin rey al inicio = derrota inmediata.</b> Con la configuración predeterminada, cada lado con piezas tiene un 5 % de probabilidad de sacar cero reyes. Un rey es el resultado más común.",
+  "rule2": "<b>Sin rey al inicio = derrota inmediata.</b> Con la configuración predeterminada, cada lado con piezas tiene un 5 % de probabilidad de sacar cero reyes. Un rey es el resultado más común. Los tableros salen llenos: unas 32–42 piezas, ambos lados reciben una parte justa, y cada lado tiene al menos una pieza de cada tipo excepto el rey.",
   "rule3": "<b>Las tiradas de apertura protegen a los reyes.</b> El tablero se vuelve a tirar si algún rey empieza en jaque o si ambos lados tienen reyes y las Blancas no tienen jugada. Si una primera jugada puede poner un rey en jaque, el tablero se vuelve a tirar el 90 % de las veces.",
   "rule4": "<b>Por lo demás, los movimientos son los normales del ajedrez.</b> Peones, caballos, alfiles, torres, damas y reyes se mueven como siempre. Los peones coronan en la última fila (tú eliges). La captura al paso funciona. <b>El enroque</b> solo funciona a la manera clásica: un rey en su casilla inicial (E1/E8) y una torre en A1 o H1 (A8/H8), con todas las casillas intermedias vacías.",
   "rule5": "<b>Los reyes se capturan como cualquier otra pieza.</b> Si tu rey es atacado y no lo salvas, muere; solo pierdes cuando cae tu último rey. No hay jaque mate.",
   "rule6": "<b>Solo importa el último rey:</b> la partida solo termina cuando un lado pierde su último rey. Si un lado no tiene ninguna jugada, es ahogado — tablas. La repetición y la regla de las 50 jugadas también son tablas.",
   "rule7": "<b>Las Blancas mueven primero.</b> Quien crea la sala juega con Blancas (los colores se intercambian en la revancha).",
   "rule8": "<b>Las jugadas siempre llegan.</b> Cada jugada envía el tablero completo, el otro lado lo confirma y ambos lados comparan sus tableros cada pocos segundos; si una jugada se pierde, los tableros se reparan solos.",
-  "footer1": "RNG Chess v1.2.2 — gratis, sin cuentas, sin anuncios. Alojado en Cloudflare Pages. Código en GitHub.",
+  "footer1": "RNG Chess v1.2.3 — gratis, sin cuentas, sin anuncios. Alojado en Cloudflare Pages. Código en GitHub.",
   "footer2": "Los códigos de sala y el emparejamiento funcionan de igual a igual en tu navegador (WebRTC): sin servidor de juego, sin costo, sin registro.",
   "flipBoard": "⇅ Girar tablero",
   "soundOn": "🔊 Sonido activado",
@@ -1200,14 +1349,14 @@ const I18N = {
   "btnJoin": "加入房间 →",
   "rulesTitle": "RNG Chess 玩法",
   "rule1": "<b>吃掉王即可获胜。</b>如果一方有多个王，必须吃掉<b>全部</b>。只吃掉一个只是减少了数量。",
-  "rule2": "<b>开局没有王＝立即判负。</b>使用默认设置时，每方有 5% 的概率掷出零个王。一个王是最常见的结果。",
+  "rule2": "<b>开局没有王＝立即判负。</b>使用默认设置时，每方有 5% 的概率掷出零个王。一个王是最常见的结果。棋盘通常是满的：大约32–42个棋子，双方棋子数量均衡，每方至少各有一个后、车、象、马、兵（王除外）。",
   "rule3": "<b>开局掷骰会保护王。</b>如果任何王开局就被将军，或双方都有王而白方无棋可走，就会重新掷骰。如果第一步就能将军，90% 的情况下会重新掷骰。",
   "rule4": "<b>其他走法与普通国际象棋相同。</b>兵、马、象、车、后、王都按常规走法移动。兵到达底线可以升变（由你选择）。吃过路兵有效。<b>王车易位</b>仅限经典情形：王在起始格（白方E1、黑方E8），车在A1或H1（A8/H8），且两者之间的所有格子都为空。",
   "rule5": "<b>王和其他棋子一样可以被吃掉。</b>如果你的王受到攻击而你没有救它，它就会死——只有当你最后一个王倒下时才算输。没有将死。",
   "rule6": "<b>只有最后一个王才重要：</b>只有当一方失去最后一个王时，对局才结束。如果一方完全无棋可走，那就是僵局——和棋。重复局面和 50 步规则也是和棋。",
   "rule7": "<b>白方先行。</b>创建房间者执白（再来一局时交换颜色）。",
   "rule8": "<b>走法总能送达。</b>每一步都会发送完整棋盘，对方确认收到，双方每隔几秒核对一次——如果某步丢失，棋盘会自动修复。",
-  "footer1": "RNG Chess v1.2.2——免费，无需账号，没有广告。托管于 Cloudflare Pages。代码见 GitHub。",
+  "footer1": "RNG Chess v1.2.3——免费，无需账号，没有广告。托管于 Cloudflare Pages。代码见 GitHub。",
   "footer2": "房间代码与匹配通过浏览器点对点连接（WebRTC）运行——没有游戏服务器，没有费用，无需注册。",
   "flipBoard": "⇅ 翻转棋盘",
   "soundOn": "🔊 音效开",
@@ -1342,14 +1491,14 @@ const I18N = {
   "btnJoin": "ルームに入る →",
   "rulesTitle": "RNG Chessのルール",
   "rule1": "<b>キングを取れば勝ち。</b>片方にキングが複数ある場合、<b>すべて</b>取らなければならない。1個取るだけでは数が減るだけ。",
-  "rule2": "<b>開始時にキングなし＝即負け。</b>デフォルト設定では、駒のある各陣営がキング0個を出す確率は5%。1個が最も多い結果です。",
+  "rule2": "<b>開始時にキングなし＝即負け。</b>デフォルト設定では、駒のある各陣営がキング0個を出す確率は5%。1個が最も多い結果です。盤面はにぎやかになります：約32～42個の駒、両陣営に公平に配られ、各陣営はキング以外すべての駒を最低1つずつ持ちます。",
   "rule3": "<b>序盤の出目はキングを守る。</b>キングがチェックされた状態で始まる場合や、両方にキングがあって白に手がない場合は盤面を振り直す。初手でキングにチェックがかかる場合は、90%の確率で振り直す。",
   "rule4": "<b>それ以外の動きは通常のチェス通り。</b>ポーン、ナイト、ビショップ、ルーク、クイーン、キングはすべて通常通りに動く。ポーンは最終ランクでプロモーション（自分で選ぶ）。アンパッサン可。<b>キャスリング</b>はクラシックな形でのみ可能：キングが元の位置（白E1、黒E8）にいて、ルークがA1かH1（A8/H8）にいて、その間のマスがすべて空いている場合。",
   "rule5": "<b>キングも他の駒と同じように取られる。</b>キングが攻撃されて守れなければ死ぬ——最後のキングが倒れたときに負け。チェックメイトはない。",
   "rule6": "<b>大事なのは最後のキングだけ：</b>ゲームが終わるのは、片方が最後のキングを失ったときだけ。合法手がまったくない場合はステイルメイト——引き分け。繰り返しと50手ルールも引き分け。",
   "rule7": "<b>白が先手。</b>ルームを作った人が白（再戦時は色を交換）。",
   "rule8": "<b>手は必ず届く。</b>すべての手で盤面全体を送り、相手が確認し、両者が数秒ごとに照合する——手が失われても盤面は自動で修復される。",
-  "footer1": "RNG Chess v1.2.2——無料、アカウント不要、広告なし。Cloudflare Pagesでホスト。コードはGitHubに。",
+  "footer1": "RNG Chess v1.2.3——無料、アカウント不要、広告なし。Cloudflare Pagesでホスト。コードはGitHubに。",
   "footer2": "ルームコードとマッチングはブラウザ内のピアツーピア（WebRTC）で動作——ゲームサーバーなし、費用なし、登録なし。",
   "flipBoard": "⇅ 盤面を反転",
   "soundOn": "🔊 サウンド オン",
@@ -1484,14 +1633,14 @@ const I18N = {
   "btnJoin": "Rejoindre la salle →",
   "rulesTitle": "Comment fonctionne RNG Chess",
   "rule1": "<b>On gagne en tuant les rois.</b> Si un camp a plusieurs rois, il faut capturer <b>tous</b> les rois. En capturer un seul ne fait que réduire le groupe.",
-  "rule2": "<b>Pas de roi au départ = défaite immédiate.</b> Avec les réglages par défaut, chaque camp avec des pièces a 5 % de chances de tirer zéro roi. Un roi est le résultat le plus fréquent.",
+  "rule2": "<b>Pas de roi au départ = défaite immédiate.</b> Avec les réglages par défaut, chaque camp avec des pièces a 5 % de chances de tirer zéro roi. Un roi est le résultat le plus fréquent. Les plateaux sont bien remplis : environ 32 à 42 pièces, les deux camps reçoivent une part équitable, et chaque camp a au moins une pièce de chaque type sauf le roi.",
   "rule3": "<b>Les lancers d'ouverture protègent les rois.</b> L'échiquier est relancé si un roi commence en échec ou si les deux camps ont des rois et que les Blancs n'ont aucun coup. Si un premier coup peut mettre un roi en échec, l'échiquier est relancé 90 % du temps.",
   "rule4": "<b>Sinon, les coups sont ceux des échecs normaux.</b> Pions, cavaliers, fous, tours, dames et rois se déplacent de la façon habituelle. Les pions sont promus sur la dernière rangée (c'est vous qui choisissez). La prise en passant fonctionne. <b>Le roque</b> ne fonctionne que de la manière classique : un roi sur sa case d'origine (E1/E8) et une tour en A1 ou H1 (A8/H8), avec toutes les cases entre les deux vides.",
   "rule5": "<b>Les rois sont capturés comme n'importe quelle autre pièce.</b> Si votre roi est attaqué et que vous ne le sauvez pas, il meurt — vous ne perdez que lorsque votre dernier roi tombe. Il n'y a pas d'échec et mat.",
   "rule6": "<b>Seul le dernier roi compte :</b> la partie ne se termine que lorsqu'un camp perd son dernier roi. Si un camp n'a plus aucun coup, c'est un pat — nulle. La répétition et la règle des 50 coups sont aussi des nulles.",
   "rule7": "<b>Les Blancs jouent en premier.</b> Le créateur de la salle joue les Blancs (les couleurs s'échangent à la revanche).",
   "rule8": "<b>Les coups arrivent toujours.</b> Chaque coup envoie tout l'échiquier, l'autre camp confirme, et les deux camps comparent leurs échiquiers toutes les quelques secondes — si un coup se perd, les échiquiers se réparent tout seuls.",
-  "footer1": "RNG Chess v1.2.2 — gratuit, sans compte, sans pub. Hébergé sur Cloudflare Pages. Code sur GitHub.",
+  "footer1": "RNG Chess v1.2.3 — gratuit, sans compte, sans pub. Hébergé sur Cloudflare Pages. Code sur GitHub.",
   "footer2": "Les codes de salle et le matchmaking fonctionnent en pair-à-pair dans votre navigateur (WebRTC) — pas de serveur de jeu, pas de coût, rien à signer.",
   "flipBoard": "⇅ Retourner l'échiquier",
   "soundOn": "🔊 Son activé",
@@ -1626,14 +1775,14 @@ const I18N = {
   "btnJoin": "방 참가 →",
   "rulesTitle": "RNG Chess 규칙",
   "rule1": "<b>킹을 잡으면 승리합니다.</b> 한쪽에 킹이 여러 개 있으면 <b>모두</b> 잡아야 합니다. 하나만 잡는 것은 수를 줄일 뿐입니다.",
-  "rule2": "<b>시작할 때 킹이 없으면 즉시 패배합니다.</b> 기본 설정에서는 기물이 있는 각 진영이 킹 0개를 뽑을 확률이 5%입니다. 킹 1개가 가장 흔한 결과입니다.",
+  "rule2": "<b>시작할 때 킹이 없으면 즉시 패배합니다.</b> 기본 설정에서는 기물이 있는 각 진영이 킹 0개를 뽑을 확률이 5%입니다. 킹 1개가 가장 흔한 결과입니다. 보드는 가득 차게 나옵니다: 약 32~42개의 기물, 양쪽이 공평하게 나누어 가지며, 각 진영은 킹을 제외한 모든 기물을 최소 하나씩 가집니다.",
   "rule3": "<b>오프닝 굴림은 킹을 보호합니다.</b> 킹이 체크 상태로 시작하거나 양쪽 모두 킹이 있는데 백이 둘 수가 없으면 판을 다시 굴립니다. 첫 수로 킹을 체크할 수 있으면 90% 확률로 판을 다시 굴립니다.",
   "rule4": "<b>그 외의 움직임은 일반 체스와 같습니다.</b> 폰, 나이트, 비숍, 룩, 퀸, 킹 모두 평소대로 움직입니다. 폰은 마지막 랭크에서 프로모션합니다(직접 선택). 앙파상 가능합니다. <b>캐슬링</b>은 클래식한 경우에만 가능합니다: 킹이 원래 자리(E1/E8)에 있고 룩이 A1 또는 H1(A8/H8)에 있으며, 그 사이의 모든 칸이 비어 있을 때.",
   "rule5": "<b>킹도 다른 기물처럼 잡힙니다.</b> 킹이 공격받고 구하지 못하면 죽습니다. 마지막 킹이 쓰러질 때만 패배합니다. 체크메이트는 없습니다.",
   "rule6": "<b>마지막 킹만 중요합니다.</b> 한쪽이 마지막 킹을 잃을 때만 게임이 끝납니다. 둘 수 있는 수가 전혀 없으면 스테일메이트——무승부입니다. 반복과 50수 규칙도 무승부입니다.",
   "rule7": "<b>백이 먼저 둡니다.</b> 방을 만든 사람이 백을 맡습니다(재대결 시 색이 바뀝니다).",
   "rule8": "<b>수는 항상 도착합니다.</b> 모든 수는 전체 판을 함께 보내고, 상대가 확인하며, 양쪽이 몇 초마다 판을 비교합니다. 수가 유실되어도 판이 스스로 복구됩니다.",
-  "footer1": "RNG Chess v1.2.2——무료, 계정 불필요, 광고 없음. Cloudflare Pages에서 호스팅. 코드는 GitHub에서.",
+  "footer1": "RNG Chess v1.2.3——무료, 계정 불필요, 광고 없음. Cloudflare Pages에서 호스팅. 코드는 GitHub에서.",
   "footer2": "방 코드와 매칭은 브라우저 안에서 P2P(WebRTC)로 동작합니다. 게임 서버도, 비용도, 가입도 없습니다.",
   "flipBoard": "⇅ 판 뒤집기",
   "soundOn": "🔊 소리 켜기",

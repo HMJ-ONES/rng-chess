@@ -1,4 +1,4 @@
-// RNG Chess i18n tests (v1.2.2) — runs the real UI script from index.html
+// RNG Chess i18n tests (v1.2.3) — runs the real UI script from index.html
 // in a fake DOM and checks: every key exists in all 7 languages, switching
 // changes visible text, the choice persists in localStorage ('lang'), the
 // browser language is mapped on first load, "Xabinski" is never translated,
@@ -24,7 +24,7 @@ function check(name, cond, extra) {
 
 // ---------- static checks on the file itself ----------
 console.log('Version + no-v1.3 guards:');
-check('footer/header say v1.2.2', html.includes('v1.2.2'));
+check('footer/header say v1.2.3', html.includes('v1.2.3'));
 check('no v1.3 anywhere in the file', !html.includes('v1.3'));
 check('no pass rule (ensureTurnCanMove) anywhere', !html.includes('ensureTurnCanMove'));
 check('no passNote anywhere', !html.includes('passNote'));

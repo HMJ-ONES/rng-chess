@@ -60,12 +60,11 @@ check('200 seeds: exactly 16 pieces/side, only on ranks 1-2 / 7-8, correct colou
 
 console.log('Mode 2 — RANDOM EVERYTHING:');
 {
-  let sawEmpty = false, sawFullish = false, sawZeroKingsBoth = false, minTotal = 99, maxTotal = -1;
+  let sawZeroKingsBoth = false, minTotal = 99, maxTotal = -1;
   allSeeds(500, s => {
     const { board } = E.genSetup('everything', s);
     const t = E.countPieces(board, 'w') + E.countPieces(board, 'b');
     minTotal = Math.min(minTotal, t); maxTotal = Math.max(maxTotal, t);
-    if (t === 0) sawEmpty = true; if (t > 50) sawFullish = true;
     if (E.countKings(board, 'w') === 0 && E.countKings(board, 'b') === 0) sawZeroKingsBoth = true;
     // no pawn stranded on last rank
     for (let i = 0; i < 64; i++) {
@@ -76,8 +75,8 @@ console.log('Mode 2 — RANDOM EVERYTHING:');
     // no overlapping pieces (array model guarantees it, but count squares)
     if (board.filter(Boolean).length !== t) throw new Error('overlap, seed ' + s);
   });
-  check('total pieces vary (min ' + minTotal + ', max ' + maxTotal + ')', minTotal < 10 && maxTotal > 50);
-  check('some boards nearly empty / very full', sawEmpty || maxTotal > 50);
+  check('total pieces stay in the full-board band (min ' + minTotal + ', max ' + maxTotal + ')', minTotal >= 32 && maxTotal <= 45);
+  check('some boards go past 32 pieces (the 15% tail places pieces)', maxTotal > 32);
   check('some boards have zero kings on both sides', sawZeroKingsBoth);
 }
 
@@ -143,7 +142,11 @@ console.log('Advanced piece distributions:');
   }};
   for (const mode of ['pieces', 'everything']) {
     const first = E.genSetup(mode, 42, mixed);
-    const standard = E.genSetup(mode, 42);
+    // Two custom draws with the same seed share squares and colours — only
+    // the types differ. (Since v1.2.3 the default generator no longer shares
+    // the config path's square/colour draws, so the comparison is
+    // config-vs-config, not config-vs-default.)
+    const standard = E.genSetup(mode, 42, config);
     check(mode + ': custom draw preserves the original occupied squares and colours',
       first.board.every((piece, i) => (piece?.c ?? null) === (standard.board[i]?.c ?? null) && (!piece || E.TYPES.includes(piece.t))));
     check(mode + ': custom draws are deterministic and serialize their configuration',
@@ -376,6 +379,103 @@ console.log('Castling (v1.2.2):');
   E.doMove(stR, { from: 8, to: 0 }); // black king back
   check('castling is offered again once the pieces are back on E1/H1 (no unmoved rule)',
     hasCastle(stR, 60, 62));
+}
+
+console.log('Default interesting boards (v1.2.3):');
+{
+  const N = 2000;
+  let minTotal = 64, maxTotal = 0, totalSum = 0, splitSum = 0, minSide = 64;
+  let missingType = 0, zeroKings = 0, sidesWithPieces = 0;
+  const t0 = Date.now();
+  for(let s = 1; s <= N; s++){
+    const {board} = E.genSetup('everything', s * 7919 + 13);
+    const w = E.countPieces(board, 'w'), b = E.countPieces(board, 'b');
+    const total = w + b;
+    minTotal = Math.min(minTotal, total); maxTotal = Math.max(maxTotal, total);
+    totalSum += total; splitSum += Math.abs(w - b); minSide = Math.min(minSide, w, b);
+    for(const color of ['w', 'b']){
+      const n = color === 'w' ? w : b;
+      if(n === 0) continue;
+      sidesWithPieces++;
+      if(E.countKings(board, color) === 0) zeroKings++;
+      const counts = E.pieceCounts(board, color);
+      if(['Q', 'R', 'B', 'N', 'P'].some(t => counts[t] === 0)) missingType++;
+    }
+  }
+  const dt = Date.now() - t0;
+  check('default everything: totals stay in the full-board band (32-45)', minTotal >= 32 && maxTotal <= 45, 'min ' + minTotal + ' max ' + maxTotal);
+  check('default everything: mean total is about 36', totalSum / N > 33 && totalSum / N < 39, 'mean ' + (totalSum / N).toFixed(2));
+  check('default everything: each side gets at least 6 pieces', minSide >= 6, 'min side ' + minSide);
+  check('default everything: the split stays balanced', splitSum / N < 6, 'mean |w-b| ' + (splitSum / N).toFixed(2));
+  check('default everything: every side has one of each non-king piece', missingType === 0, missingType + ' sides missing a type');
+  check('default everything: the king rule is unchanged (about 5% zero per side)', zeroKings / sidesWithPieces > 0.035 && zeroKings / sidesWithPieces < 0.065, 'rate ' + (zeroKings / sidesWithPieces).toFixed(3));
+  check('default everything: generation is fast (2000 boards)', dt < 3000, dt + 'ms');
+
+  // Each square before 32 is decided by the next notation in turn
+  // (gaussian, poisson, rayleigh, uniform; standard values mean 1,
+  // spread 1). A piece lands when the drawn count is at least 1, so the
+  // place chance per notation is 1 - P(count = 0) from its weight table.
+  for(const dist of ['gaussian', 'poisson', 'rayleigh', 'uniform']){
+    const weights = E.countWeights(dist, 1, 1, 8);
+    const expected = 1 - weights[0] / weights.reduce((a, b) => a + b, 0);
+    const rng = E.mulberry32(987654321);
+    let placed = 0; const draws = 20000;
+    for(let i = 0; i < draws; i++) if(E.drawNotationCount(dist, rng) >= 1) placed++;
+    const rate = placed / draws;
+    check('notation ' + dist + ': place chance matches its weight table', Math.abs(rate - expected) < 0.02, 'rate ' + rate.toFixed(3) + ' expected ' + expected.toFixed(3));
+  }
+
+  // Determinism: same seed, same board.
+  const a = JSON.stringify(E.genSetup('everything', 12345).board);
+  const b = JSON.stringify(E.genSetup('everything', 12345).board);
+  check('default everything: same seed gives the same board', a === b);
+
+  // Default Random Pieces: one of each non-king piece per side too.
+  let missingPieces = 0;
+  for(let s = 1; s <= 500; s++){
+    const {board} = E.genSetup('pieces', s * 7919 + 13);
+    for(const color of ['w', 'b']){
+      const counts = E.pieceCounts(board, color);
+      if(['Q', 'R', 'B', 'N', 'P'].some(t => counts[t] === 0)) missingPieces++;
+    }
+  }
+  check('default pieces: every side has one of each non-king piece', missingPieces === 0, missingPieces + ' sides missing a type');
+
+  // newGame starts reliably and quickly on the new boards.
+  const STEP = 0x9E3779B9 >>> 0;
+  let attempts = [], nulls = 0;
+  for(let s = 1; s <= 100; s++){
+    const seed = (s * 7919 + 13) >>> 0;
+    const st = E.newGame('everything', seed);
+    if(!st){ nulls++; continue; }
+    let d = (st.seed - seed) >>> 0, found = -1;
+    for(let a = 0; a < 1000; a++) if(((a * STEP) >>> 0) === d){ found = a; break; }
+    attempts.push(found);
+  }
+  const meanAttempts = attempts.reduce((x, y) => x + y, 0) / Math.max(1, attempts.length);
+  check('default everything: newGame never gives up (100 seeds)', nulls === 0, nulls + ' nulls');
+  check('default everything: newGame finds an opening quickly', meanAttempts < 30 && Math.max(...attempts) < 500, 'mean ' + meanAttempts.toFixed(1) + ' max ' + Math.max(...attempts));
+
+  // Advanced settings bypass: with a config, the old behaviour is intact.
+  const axis = ['Q', 'R', 'K', 'B', 'N', 'P'];
+  const pieces = Object.fromEntries(E.TYPES.map(type => [type, {distribution:'poisson', mean:1, spread:1}]));
+  const config = {center:'K', axis, distribution:'uniform', scale:1, pieces};
+  let advMin = 64, advMax = 0, advLopsided = 0, advMissing = 0;
+  for(let s = 1; s <= 300; s++){
+    const {board} = E.genSetup('everything', s * 7919 + 13, config);
+    const w = E.countPieces(board, 'w'), b = E.countPieces(board, 'b');
+    advMin = Math.min(advMin, w + b); advMax = Math.max(advMax, w + b);
+    if(Math.abs(w - b) > 20) advLopsided++;
+    for(const color of ['w', 'b']){
+      const n = color === 'w' ? w : b;
+      if(n === 0) continue;
+      const counts = E.pieceCounts(board, color);
+      if(['Q', 'R', 'B', 'N', 'P'].some(t => counts[t] === 0)) advMissing++;
+    }
+  }
+  check('advanced config: total still spans the old 0-64 range', advMin < 10 && advMax > 50, 'min ' + advMin + ' max ' + advMax);
+  check('advanced config: lopsided splits still happen', advLopsided > 0, advLopsided + ' of 300');
+  check('advanced config: no type guarantee (some side misses a type)', advMissing > 0, advMissing + ' sides missing a type');
 }
 
 console.log('Serialization round-trip:');
