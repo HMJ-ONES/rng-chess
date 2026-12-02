@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- RNG Chess v1.2.3 — v1.2 rules: game ends only when a side loses its last king; stalemate, threefold repetition and the 50-move rule are draws; castling only in the classic setup (king E1/E8 + rook A1/H1/A8/H8, squares between empty); i18n: 7 languages; advanced distributions + Xabinski reveal -->
+<!-- RNG Chess v1.2.4 — v1.2 rules: game ends only when a side loses its last king; stalemate, threefold repetition and the 50-move rule are draws; castling only in the classic setup (king E1/E8 + rook A1/H1/A8/H8, squares between empty); i18n: 7 languages; advanced distributions + Xabinski reveal -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -217,7 +217,7 @@ footer{color:var(--mut);font-size:12.5px;text-align:center;margin-top:26px;line-
   </div>
 </div>
 
-<footer><span data-i18n="footer1">RNG Chess v1.2.3 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.</span><br>
+<footer><span data-i18n="footer1">RNG Chess v1.2.4 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.</span><br>
 <span data-i18n="footer2">Room codes &amp; matchmaking run peer-to-peer in your browser (WebRTC) — no game server, no cost, nothing to sign up for.</span></footer>
 </div>
 
@@ -518,19 +518,20 @@ function genSetup(mode, seed, config){
   return generateSetup(mode,seed,config&&buildComposition(config,mode==='pieces'?16:64));
 }
 
-// ---- default "interesting board" preferences (v1.2.3) ----
+// ---- default "interesting board" preferences (v1.2.4) ----
 // These apply ONLY when no advanced-settings config is present (model==null).
 // With a config, generation is exactly as before: the custom distributions
 // rule, and none of this runs.
 const DEFAULT_OCCUPY_BEFORE_32 = 0.8;  // (kept for reference; see the notation rotation below)
 const DEFAULT_OCCUPY_AFTER_32 = 0.15;  // P(a square gets a piece) once 32 are down (empties get likelier)
 const DEFAULT_MIN_PER_SIDE = 6;        // each side is dealt at least this many pieces
-// The four notations from the advanced-settings distributions, in turn.
-// Each square (before 32 pieces are down) is decided by the next one:
-// a count is drawn from that notation with the standard values (mean 1,
-// spread 1) and the square gets a piece when the count is at least 1.
-// Exact place chances: gaussian 0.743, poisson 0.632, rayleigh 0.822,
-// uniform 0.750 — mean 0.737, so 32 pieces take ~43 squares to place.
+// The four notations from the advanced-settings distributions. Each
+// square (before 32 pieces are down) is decided by a notation picked at
+// random — each of the four equally likely — and a count is drawn from
+// that notation with the standard values (mean 1, spread 1); the square
+// gets a piece when the count is at least 1. Exact place chances:
+// gaussian 0.743, poisson 0.632, rayleigh 0.822, uniform 0.750 —
+// mean 0.737, so 32 pieces take ~43 squares to place.
 const DEFAULT_NOTATIONS = ['gaussian', 'poisson', 'rayleigh', 'uniform'];
 const DEFAULT_NOTATION_MEAN = 1, DEFAULT_NOTATION_SPREAD = 1, DEFAULT_NOTATION_MAX = 8;
 // The four weight tables are constant (same mean/spread/max every time),
@@ -543,6 +544,9 @@ function notationWeights(distribution){
   }
   return DEFAULT_NOTATION_WEIGHTS[distribution];
 }
+function pickNotation(rng){
+  return DEFAULT_NOTATIONS[Math.floor(rng() * DEFAULT_NOTATIONS.length)];
+}
 function drawNotationCount(distribution, rng){
   const weights = notationWeights(distribution);
   let total = 0; for(const w of weights) total += w;
@@ -552,19 +556,16 @@ function drawNotationCount(distribution, rng){
 }
 function defaultEverythingSquares(rng){
   // Walk the 64 squares in random order. Until 32 pieces are down, each
-  // square is decided by the next notation in turn (gaussian, poisson,
-  // rayleigh, uniform, then back to gaussian) — a piece lands when the
-  // drawn count is at least 1. Once 32 are down, the chance of no piece
-  // jumps to 85% (only 0.15 to place), so boards land at 32-42 pieces.
+  // square is decided by a notation picked at random (each of the four
+  // equally likely) — a piece lands when the drawn count is at least 1.
+  // Once 32 are down, the chance of no piece jumps to 85% (only 0.15 to
+  // place), so boards land at 32-44 pieces.
   const order = shuffle(Array.from({length:64},(_,i)=>i), rng);
   const placed = [];
-  let notation = 0;
   for(const square of order){
     let placeIt;
     if(placed.length < 32){
-      const dist = DEFAULT_NOTATIONS[notation % DEFAULT_NOTATIONS.length];
-      notation++;
-      placeIt = drawNotationCount(dist, rng) >= 1;
+      placeIt = drawNotationCount(pickNotation(rng), rng) >= 1;
     } else {
       placeIt = rng() < DEFAULT_OCCUPY_AFTER_32;
     }
@@ -750,7 +751,7 @@ function pseudoMoves(board,color,ep){
           rr+=dr; cc+=dc; } }
     }
   }
-  // Castling (v1.2.3) — only the classic setup: the king on its home square
+  // Castling (v1.2.4) — only the classic setup: the king on its home square
   // (E1 for White, E8 for Black) and a rook of the same colour on the corner
   // (A1/H1 for White, A8/H8 for Black), with every square between them empty.
   // No "has not moved" tracking and no check restriction: in RNG Chess the
@@ -874,7 +875,7 @@ function botMove(st,difficulty){
 }
 function serializeState(st){ return {mode:st.mode,seed:st.seed,board:st.board,turn:st.turn,ep:st.ep,halfmove:st.halfmove,fullmove:st.fullmove,history:st.history,posCounts:st.posCounts,over:st.over,winner:st.winner,reason:st.reason,reasonKey:st.reasonKey||'',...(st.config?{config:st.config}:{})}; }
 function deserializeState(s){ const st=Object.assign({},s); st.board=s.board.map(p=>p?{t:p.t,c:p.c}:null); return st; }
-if(typeof module!=='undefined'&&module.exports){ module.exports={TYPES,VAL,genSetup,countKings,countPieces,kingsOf,pieceCounts,isAttacked,pseudoMoves,applyMoveToBoard,legalMoves,posKey,evaluate,newGame,acceptsOpening,doMove,botMove,serializeState,deserializeState,mulberry32,sqName,opp,finalPieceWeights,referencePieceWeights,calibrateReferenceShare,countWeights,drawNotationCount}; }
+if(typeof module!=='undefined'&&module.exports){ module.exports={TYPES,VAL,genSetup,countKings,countPieces,kingsOf,pieceCounts,isAttacked,pseudoMoves,applyMoveToBoard,legalMoves,posKey,evaluate,newGame,acceptsOpening,doMove,botMove,serializeState,deserializeState,mulberry32,sqName,opp,finalPieceWeights,referencePieceWeights,calibrateReferenceShare,countWeights,pickNotation,drawNotationCount}; }
 </script>
 <script>
 "use strict";
@@ -894,7 +895,7 @@ let lastAckedN=-1, resendTimer=null, heartbeatTimer=null, helloTimer=null, state
 function boardHashOf(st){ let h=5381; const s=posKey(st.board,st.turn,st.ep)+'|'+st.history.length; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))>>>0; return h; }
 const $=id=>document.getElementById(id);
 const myName=()=>($('nameInput').value||'').trim()||'Player';
-/* ---- i18n (v1.2.3): 7 languages. English is the default and the fallback
+/* ---- i18n (v1.2.4): 7 languages. English is the default and the fallback
    for any missing key. Player names, room codes and "RNG Chess" are never
    translated. "Xabinski" is never translated. Choice persists in
    localStorage under 'lang'. ---- */
@@ -930,7 +931,7 @@ const I18N = {
   "rule6": "<b>Only the last king matters:</b> the game ends only when a side loses its last king. If a side has no moves at all, that's stalemate — a draw. Repetition and the 50-move rule are draws too.",
   "rule7": "<b>White moves first.</b> The room creator plays White (colours swap on rematch).",
   "rule8": "<b>Moves always arrive.</b> Every move sends the full board, the other side confirms it, and both sides compare notes every few seconds — if a move ever gets lost, the boards repair themselves.",
-  "footer1": "RNG Chess v1.2.3 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.",
+  "footer1": "RNG Chess v1.2.4 — free, no accounts, no ads. Hosted on Cloudflare Pages. Code on GitHub.",
   "footer2": "Room codes & matchmaking run peer-to-peer in your browser (WebRTC) — no game server, no cost, nothing to sign up for.",
   "flipBoard": "⇅ Flip board",
   "soundOn": "🔊 Sound on",
@@ -1072,7 +1073,7 @@ const I18N = {
   "rule6": "<b>Só o último rei importa:</b> a partida só termina quando um lado perde o seu último rei. Se um lado não tiver nenhum lance, é afogamento — empate. Repetição e a regra dos 50 lances também são empates.",
   "rule7": "<b>As Brancas jogam primeiro.</b> Quem cria a sala joga de Brancas (as cores trocam na revanche).",
   "rule8": "<b>Os lances sempre chegam.</b> Cada lance envia o tabuleiro inteiro, o outro lado confirma, e os dois lados comparam os tabuleiros a cada poucos segundos — se um lance se perder, os tabuleiros se corrigem sozinhos.",
-  "footer1": "RNG Chess v1.2.3 — grátis, sem contas, sem anúncios. Hospedado no Cloudflare Pages. Código no GitHub.",
+  "footer1": "RNG Chess v1.2.4 — grátis, sem contas, sem anúncios. Hospedado no Cloudflare Pages. Código no GitHub.",
   "footer2": "Os códigos de sala e o pareamento funcionam ponto a ponto no seu navegador (WebRTC) — sem servidor de jogo, sem custo, sem cadastro.",
   "flipBoard": "⇅ Virar tabuleiro",
   "soundOn": "🔊 Som ligado",
@@ -1214,7 +1215,7 @@ const I18N = {
   "rule6": "<b>Solo importa el último rey:</b> la partida solo termina cuando un lado pierde su último rey. Si un lado no tiene ninguna jugada, es ahogado — tablas. La repetición y la regla de las 50 jugadas también son tablas.",
   "rule7": "<b>Las Blancas mueven primero.</b> Quien crea la sala juega con Blancas (los colores se intercambian en la revancha).",
   "rule8": "<b>Las jugadas siempre llegan.</b> Cada jugada envía el tablero completo, el otro lado lo confirma y ambos lados comparan sus tableros cada pocos segundos; si una jugada se pierde, los tableros se reparan solos.",
-  "footer1": "RNG Chess v1.2.3 — gratis, sin cuentas, sin anuncios. Alojado en Cloudflare Pages. Código en GitHub.",
+  "footer1": "RNG Chess v1.2.4 — gratis, sin cuentas, sin anuncios. Alojado en Cloudflare Pages. Código en GitHub.",
   "footer2": "Los códigos de sala y el emparejamiento funcionan de igual a igual en tu navegador (WebRTC): sin servidor de juego, sin costo, sin registro.",
   "flipBoard": "⇅ Girar tablero",
   "soundOn": "🔊 Sonido activado",
@@ -1356,7 +1357,7 @@ const I18N = {
   "rule6": "<b>只有最后一个王才重要：</b>只有当一方失去最后一个王时，对局才结束。如果一方完全无棋可走，那就是僵局——和棋。重复局面和 50 步规则也是和棋。",
   "rule7": "<b>白方先行。</b>创建房间者执白（再来一局时交换颜色）。",
   "rule8": "<b>走法总能送达。</b>每一步都会发送完整棋盘，对方确认收到，双方每隔几秒核对一次——如果某步丢失，棋盘会自动修复。",
-  "footer1": "RNG Chess v1.2.3——免费，无需账号，没有广告。托管于 Cloudflare Pages。代码见 GitHub。",
+  "footer1": "RNG Chess v1.2.4——免费，无需账号，没有广告。托管于 Cloudflare Pages。代码见 GitHub。",
   "footer2": "房间代码与匹配通过浏览器点对点连接（WebRTC）运行——没有游戏服务器，没有费用，无需注册。",
   "flipBoard": "⇅ 翻转棋盘",
   "soundOn": "🔊 音效开",
@@ -1498,7 +1499,7 @@ const I18N = {
   "rule6": "<b>大事なのは最後のキングだけ：</b>ゲームが終わるのは、片方が最後のキングを失ったときだけ。合法手がまったくない場合はステイルメイト——引き分け。繰り返しと50手ルールも引き分け。",
   "rule7": "<b>白が先手。</b>ルームを作った人が白（再戦時は色を交換）。",
   "rule8": "<b>手は必ず届く。</b>すべての手で盤面全体を送り、相手が確認し、両者が数秒ごとに照合する——手が失われても盤面は自動で修復される。",
-  "footer1": "RNG Chess v1.2.3——無料、アカウント不要、広告なし。Cloudflare Pagesでホスト。コードはGitHubに。",
+  "footer1": "RNG Chess v1.2.4——無料、アカウント不要、広告なし。Cloudflare Pagesでホスト。コードはGitHubに。",
   "footer2": "ルームコードとマッチングはブラウザ内のピアツーピア（WebRTC）で動作——ゲームサーバーなし、費用なし、登録なし。",
   "flipBoard": "⇅ 盤面を反転",
   "soundOn": "🔊 サウンド オン",
@@ -1640,7 +1641,7 @@ const I18N = {
   "rule6": "<b>Seul le dernier roi compte :</b> la partie ne se termine que lorsqu'un camp perd son dernier roi. Si un camp n'a plus aucun coup, c'est un pat — nulle. La répétition et la règle des 50 coups sont aussi des nulles.",
   "rule7": "<b>Les Blancs jouent en premier.</b> Le créateur de la salle joue les Blancs (les couleurs s'échangent à la revanche).",
   "rule8": "<b>Les coups arrivent toujours.</b> Chaque coup envoie tout l'échiquier, l'autre camp confirme, et les deux camps comparent leurs échiquiers toutes les quelques secondes — si un coup se perd, les échiquiers se réparent tout seuls.",
-  "footer1": "RNG Chess v1.2.3 — gratuit, sans compte, sans pub. Hébergé sur Cloudflare Pages. Code sur GitHub.",
+  "footer1": "RNG Chess v1.2.4 — gratuit, sans compte, sans pub. Hébergé sur Cloudflare Pages. Code sur GitHub.",
   "footer2": "Les codes de salle et le matchmaking fonctionnent en pair-à-pair dans votre navigateur (WebRTC) — pas de serveur de jeu, pas de coût, rien à signer.",
   "flipBoard": "⇅ Retourner l'échiquier",
   "soundOn": "🔊 Son activé",
@@ -1782,7 +1783,7 @@ const I18N = {
   "rule6": "<b>마지막 킹만 중요합니다.</b> 한쪽이 마지막 킹을 잃을 때만 게임이 끝납니다. 둘 수 있는 수가 전혀 없으면 스테일메이트——무승부입니다. 반복과 50수 규칙도 무승부입니다.",
   "rule7": "<b>백이 먼저 둡니다.</b> 방을 만든 사람이 백을 맡습니다(재대결 시 색이 바뀝니다).",
   "rule8": "<b>수는 항상 도착합니다.</b> 모든 수는 전체 판을 함께 보내고, 상대가 확인하며, 양쪽이 몇 초마다 판을 비교합니다. 수가 유실되어도 판이 스스로 복구됩니다.",
-  "footer1": "RNG Chess v1.2.3——무료, 계정 불필요, 광고 없음. Cloudflare Pages에서 호스팅. 코드는 GitHub에서.",
+  "footer1": "RNG Chess v1.2.4——무료, 계정 불필요, 광고 없음. Cloudflare Pages에서 호스팅. 코드는 GitHub에서.",
   "footer2": "방 코드와 매칭은 브라우저 안에서 P2P(WebRTC)로 동작합니다. 게임 서버도, 비용도, 가입도 없습니다.",
   "flipBoard": "⇅ 판 뒤집기",
   "soundOn": "🔊 소리 켜기",

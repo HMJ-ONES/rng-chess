@@ -381,7 +381,7 @@ console.log('Castling (v1.2.2):');
     hasCastle(stR, 60, 62));
 }
 
-console.log('Default interesting boards (v1.2.3):');
+console.log('Default interesting boards (v1.2.4):');
 {
   const N = 2000;
   let minTotal = 64, maxTotal = 0, totalSum = 0, splitSum = 0, minSide = 64;
@@ -411,10 +411,19 @@ console.log('Default interesting boards (v1.2.3):');
   check('default everything: the king rule is unchanged (about 5% zero per side)', zeroKings / sidesWithPieces > 0.035 && zeroKings / sidesWithPieces < 0.065, 'rate ' + (zeroKings / sidesWithPieces).toFixed(3));
   check('default everything: generation is fast (2000 boards)', dt < 3000, dt + 'ms');
 
-  // Each square before 32 is decided by the next notation in turn
-  // (gaussian, poisson, rayleigh, uniform; standard values mean 1,
-  // spread 1). A piece lands when the drawn count is at least 1, so the
-  // place chance per notation is 1 - P(count = 0) from its weight table.
+  // Each square before 32 is decided by a notation picked at random
+  // (each of the four equally likely; standard values mean 1, spread 1).
+  // A piece lands when the drawn count is at least 1, so the place
+  // chance per notation is 1 - P(count = 0) from its weight table.
+  {
+    const rng = E.mulberry32(13579);
+    const counts = {gaussian: 0, poisson: 0, rayleigh: 0, uniform: 0};
+    const picks = 10000;
+    for(let i = 0; i < picks; i++) counts[E.pickNotation(rng)]++;
+    for(const dist of ['gaussian', 'poisson', 'rayleigh', 'uniform']){
+      check('notation pick ' + dist + ': each notation equally likely', Math.abs(counts[dist] / picks - 0.25) < 0.015, counts[dist] + '/' + picks);
+    }
+  }
   for(const dist of ['gaussian', 'poisson', 'rayleigh', 'uniform']){
     const weights = E.countWeights(dist, 1, 1, 8);
     const expected = 1 - weights[0] / weights.reduce((a, b) => a + b, 0);
